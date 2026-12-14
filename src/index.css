@@ -1,0 +1,15 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    font-family: "DM Sans", sans-serif;
+    background-color: #000000;
+    color: #ffffff;
+  }
+}
+
+.font-editorial-italic {
+  font-family: "Playfair Display", serif;
+  font-style: italic;
+}
