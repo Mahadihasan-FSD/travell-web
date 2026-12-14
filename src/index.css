@@ -1,6 +1,10 @@
 @import "tailwindcss";
 
 @layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
   html,
   body {
     font-family: "DM Sans", sans-serif;
@@ -12,4 +16,10 @@
 .font-editorial-italic {
   font-family: "Playfair Display", serif;
   font-style: italic;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
 }
