@@ -43,8 +43,10 @@ export default function ScrollBackground() {
 
     const resizeCanvas = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.floor(window.innerWidth * dpr);
-      canvas.height = Math.floor(window.innerHeight * dpr);
+      const width = canvas.clientWidth || window.innerWidth;
+      const height = canvas.clientHeight || window.innerHeight;
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
       lastDrawnFrame = -1;
       drawFrame(Math.round(currentFrame));
     };
@@ -103,7 +105,7 @@ export default function ScrollBackground() {
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className="fixed inset-0 w-screen h-screen pointer-events-none z-0 block"
+      className="fixed inset-0 w-full h-dvh pointer-events-none z-0 block"
     />
   );
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ArrowUpRight,
   X,
@@ -17,9 +17,17 @@ import {
   AnimatePresence,
   useScroll,
   useSpring,
+  useTransform,
   useReducedMotion,
 } from 'motion/react';
 import ScrollBackground from './components/ScrollBackground';
+import {
+  EASE_OUT_EXPO,
+  RevealLine,
+  RevealBlock,
+  AnimatedMetric,
+  InteractiveGlassCard,
+} from './components/MotionPrimitives';
 import {
   PARIS_TOURS,
   PARIS_TESTIMONIALS,
@@ -54,17 +62,36 @@ const PILLAR_ICONS: Record<string, React.ReactNode> = {
   ),
 };
 
-const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
-
 export default function App() {
   const shouldReduceMotion = useReducedMotion();
-  const { scrollYProgress } = useScroll();
+  const heroRef = useRef<HTMLElement | null>(null);
+  const toursRef = useRef<HTMLElement | null>(null);
+
+  const { scrollY, scrollYProgress } = useScroll();
   const scaleX = useSpring(scrollYProgress, {
     stiffness: 180,
     damping: 30,
     restDelta: 0.001,
   });
 
+  // Scroll-linked hero dissolve as user flies out of the airplane window
+  const { scrollYProgress: heroScrollProgress } = useScroll({
+    target: heroRef,
+    offset: ['start start', 'end start'],
+  });
+  const heroCenterOpacity = useTransform(heroScrollProgress, [0, 0.55], [1, 0]);
+  const heroCenterY = useTransform(heroScrollProgress, [0, 0.55], [0, -28]);
+  const heroCenterScale = useTransform(heroScrollProgress, [0, 0.55], [1, 0.95]);
+
+  // Subtle column parallax settle as user scrolls into the Tours grid (desktop only)
+  const { scrollYProgress: toursScrollProgress } = useScroll({
+    target: toursRef,
+    offset: ['start end', 'center center'],
+  });
+  const staggeredColY = useTransform(toursScrollProgress, [0, 1], [32, 0]);
+
+  const [isDesktop, setIsDesktop] = useState(false);
+  const [isScrolled, setIsScrolled] = useState(false);
   const [activeSection, setActiveSection] = useState<string>('experiences');
   const [menuOpen, setMenuOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
@@ -81,6 +108,61 @@ export default function App() {
   const [submitted, setSubmitted] = useState(false);
 
   const activeTestimonial = PARIS_TESTIMONIALS[activeTestimonialIndex];
+
+  useEffect(() => {
+    const checkViewport = () => {
+      setIsDesktop(window.innerWidth >= 1024);
+    };
+    checkViewport();
+    window.addEventListener('resize', checkViewport, { passive: true });
+    return () => window.removeEventListener('resize', checkViewport);
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = scrollY.on('change', (latest) => {
+      setIsScrolled(latest > 36);
+    });
+    return () => unsubscribe();
+  }, [scrollY]);
+
+  // Lock background scroll when mobile menu or modal is open
+  useEffect(() => {
+    if (menuOpen || contactOpen) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = '';
+    }
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [menuOpen, contactOpen]);
+
+  useEffect(() => {
+    const sectionIds = NAV_LINKS.map((item) => item.targetId);
+    const elements = sectionIds
+      .map((id) => document.getElementById(id))
+      .filter((el): el is HTMLElement => el !== null);
+
+    if (elements.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
+        if (visible.length > 0) {
+          setActiveSection(visible[0].target.id);
+        }
+      },
+      {
+        rootMargin: '-28% 0px -45% 0px',
+        threshold: [0.1, 0.25, 0.5],
+      }
+    );
+
+    elements.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -146,7 +228,7 @@ export default function App() {
   const rightPillars = EXPERIENCE_PILLARS.filter((p) => p.column === 'right');
 
   return (
-    <div className="relative min-h-screen w-full bg-black text-white selection:bg-white selection:text-black">
+    <div className="relative min-h-dvh w-full overflow-x-clip bg-black text-white selection:bg-white selection:text-black">
       {/* Live Scroll Progress Hairline */}
       <motion.div
         aria-hidden="true"
@@ -156,89 +238,118 @@ export default function App() {
 
       <ScrollBackground />
 
+      {/* Fixed 3-Zone Top Navigation Bar */}
+      <header
+        className={`fixed top-0 left-0 right-0 z-40 transition-all duration-200 ${
+          isScrolled
+            ? 'bg-black/70 backdrop-blur-md border-b border-white/10 py-3 sm:py-3.5'
+            : 'bg-transparent py-4 sm:py-5 lg:py-6'
+        }`}
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 lg:px-12 flex items-center justify-between gap-4 lg:gap-8">
+          {/* Zone 1: Brand Wordmark */}
+          <a
+            href="#experiences"
+            onClick={(e) => {
+              e.preventDefault();
+              scrollToSection('experiences');
+            }}
+            className="text-[15px] sm:text-[18px] font-bold tracking-[0.06em] uppercase text-white whitespace-nowrap shrink-0 transition-opacity duration-150 hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
+          >
+            Paris Horizon
+          </a>
+
+          {/* Zone 2: Clean Single-Line Typographic Nav Links with Scroll-Spy Underline */}
+          <nav
+            aria-label="Primary Navigation"
+            className="hidden md:flex items-center gap-4 lg:gap-7"
+          >
+            {NAV_LINKS.map((item) => {
+              const isActive = activeSection === item.targetId;
+              return (
+                <button
+                  key={item.targetId}
+                  type="button"
+                  onClick={() => scrollToSection(item.targetId)}
+                  className={`relative py-1.5 text-[13px] lg:text-[13.5px] leading-none whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white ${
+                    isActive
+                      ? 'text-white font-medium'
+                      : 'text-white/70 hover:text-white font-normal'
+                  }`}
+                >
+                  {item.label}
+                  {isActive && (
+                    <motion.span
+                      layoutId="activeNavUnderline"
+                      transition={{ duration: 0.25, ease: EASE_OUT_EXPO }}
+                      className="absolute left-0 right-0 bottom-0 h-[1.5px] bg-white rounded-full"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: Single Primary Action + Mobile Drawer Trigger */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => openBookingForTour()}
+              className="group hidden sm:inline-flex items-center gap-2.5 lg:gap-3 rounded-full bg-white text-black pl-3.5 lg:pl-4 pr-1.5 py-1.5 text-[12.5px] lg:text-[13px] font-medium whitespace-nowrap shrink-0 transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:shadow-[0_10px_30px_rgba(10,102,255,0.28)] active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            >
+              <span>Plan Your Trip</span>
+              <span className="h-7 w-7 rounded-full bg-[#0A66FF] text-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
+                <ArrowUpRight className="h-3.5 w-3.5 stroke-[2.25] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMenuOpen(true)}
+              aria-label="Open navigation menu"
+              className="md:hidden h-11 w-11 rounded-full bg-white/[0.08] backdrop-blur-md border border-white/15 hover:bg-white/[0.16] text-white flex items-center justify-center shrink-0 transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
       <div className="relative z-10">
-        {/* Section 1: Hero Banner */}
+        {/* Section 1: Hero Banner — Centered in Airplane Window on Tall Desktops, Collision-Free Flow on Mobile/Tablets/Short Laptops */}
         <section
+          ref={heroRef}
           id="experiences"
-          className="min-h-screen md:h-screen md:max-h-[900px] w-full flex flex-col px-5 py-5 sm:px-8 sm:py-6 lg:px-12 lg:py-7"
+          className="relative min-h-dvh [@media(min-width:1024px)_and_(min-height:760px)]:h-dvh w-full flex flex-col justify-between [@media(min-width:1024px)_and_(min-height:760px)]:justify-end px-4 pt-20 pb-6 sm:px-8 sm:pt-24 sm:pb-8 lg:px-12 lg:pb-10"
         >
-          {/* Top Navigation Bar — 3-Zone Top Bar Contract */}
-          <header className="relative z-20 flex items-center justify-between gap-8">
-            {/* Zone 1: Brand Wordmark */}
-            <a
-              href="#experiences"
-              onClick={(e) => {
-                e.preventDefault();
-                scrollToSection('experiences');
-              }}
-              className="text-[18px] sm:text-[20px] font-bold tracking-[0.06em] uppercase text-white whitespace-nowrap shrink-0 transition-opacity duration-150 hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
-            >
-              Maison Lumière
-            </a>
-
-            {/* Zone 2: Clean Single-Line Typographic Nav Links */}
-            <nav
-              aria-label="Primary Navigation"
-              className="hidden md:flex items-center gap-7"
-            >
-              {NAV_LINKS.map((item) => {
-                const isActive = activeSection === item.targetId;
-                return (
-                  <button
-                    key={item.targetId}
-                    type="button"
-                    onClick={() => scrollToSection(item.targetId)}
-                    className={`relative py-1 text-[13.5px] leading-none whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white after:content-[''] after:absolute after:left-0 after:bottom-0 after:h-[1.5px] after:w-full after:bg-white after:origin-left after:transition-transform after:duration-200 ${
-                      isActive
-                        ? 'text-white font-medium after:scale-x-100'
-                        : 'text-white/75 hover:text-white font-normal after:scale-x-0 hover:after:scale-x-100'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </nav>
-
-            {/* Zone 3: Single Primary Action + Mobile Drawer Trigger */}
-            <div className="flex items-center gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={() => openBookingForTour()}
-                className="group hidden sm:inline-flex items-center gap-3 rounded-full bg-white text-black pl-4 pr-1.5 py-1.5 text-[13px] font-medium whitespace-nowrap shrink-0 transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:shadow-[0_10px_30px_rgba(10,102,255,0.28)] active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-              >
-                <span>Plan Your Trip</span>
-                <span className="h-7 w-7 rounded-full bg-[#0A66FF] text-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
-                  <ArrowUpRight className="h-3.5 w-3.5 stroke-[2.25] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setMenuOpen(true)}
-                aria-label="Open navigation menu"
-                className="md:hidden h-10 w-10 rounded-full bg-white/[0.08] backdrop-blur-md border border-white/15 hover:bg-white/[0.16] text-white flex items-center justify-center shrink-0 transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-              >
-                <Menu className="h-4 w-4" />
-              </button>
-            </div>
-          </header>
-
-          {/* Center Hero Block — Framed Inside the Aircraft Window */}
-          <main className="relative z-10 flex-1 flex flex-col items-center justify-center text-center py-4">
+          {/* Center Hero Block */}
+          <main className="relative z-10 flex-1 flex flex-col items-center justify-center text-center py-6 [@media(min-width:1024px)_and_(min-height:760px)]:py-0 [@media(min-width:1024px)_and_(min-height:760px)]:absolute [@media(min-width:1024px)_and_(min-height:760px)]:inset-0 [@media(min-width:1024px)_and_(min-height:760px)]:pointer-events-none">
             <motion.div
+              style={
+                shouldReduceMotion
+                  ? undefined
+                  : {
+                      opacity: heroCenterOpacity,
+                      y: heroCenterY,
+                      scale: heroCenterScale,
+                    }
+              }
               initial={shouldReduceMotion ? false : { opacity: 0, y: 18 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.65, ease: EASE_OUT_EXPO }}
-              className="max-w-[310px] sm:max-w-[380px] mx-auto flex flex-col items-center"
+              transition={{ duration: 0.7, ease: EASE_OUT_EXPO }}
+              className="[@media(min-width:1024px)_and_(min-height:760px)]:pointer-events-auto w-full max-w-[310px] sm:max-w-[340px] mx-auto flex flex-col items-center text-center rounded-3xl px-4 py-5 bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.45)_0%,rgba(0,0,0,0)_76%)]"
             >
-              <h1 className="text-[32px] sm:text-[42px] md:text-[48px] font-medium leading-[1.06] tracking-[-0.03em] text-white [text-wrap:balance]">
-                Experience Paris Like Never Before
+              <h1 className="text-[32px] sm:text-[40px] lg:text-[44px] font-medium leading-[1.06] tracking-[-0.03em] text-white">
+                Experience
+                <br />
+                Paris Like
+                <br />
+                Never Before
               </h1>
 
-              <p className="mt-3 text-[12.5px] sm:text-[13.5px] leading-[1.5] font-normal text-white/90 max-w-[280px] sm:max-w-[330px]">
-                Private after-hours museum entry, twilight Seine charters, and
-                hidden-quarter walks across all 20 arrondissements.
+              <p className="mt-3 text-[12.5px] sm:text-[13.5px] leading-[1.5] font-normal text-white/90 max-w-[270px] sm:max-w-[300px]">
+                Private museum evenings, twilight Seine river cruises, and
+                hidden neighborhood walks tailored to your schedule.
               </p>
 
               <motion.button
@@ -247,10 +358,10 @@ export default function App() {
                 whileTap={shouldReduceMotion ? undefined : { scale: 0.98 }}
                 transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
                 onClick={() => scrollToSection('tours')}
-                className="group mt-5 inline-flex items-center gap-3.5 rounded-full bg-white text-black pl-5 pr-1.5 py-1.5 hover:bg-white/95 hover:shadow-[0_12px_36px_rgba(10,102,255,0.34)] transition-shadow duration-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
+                className="group mt-5 inline-flex items-center gap-3.5 rounded-full bg-white text-black pl-5 pr-1.5 py-1.5 min-h-[44px] hover:bg-white/95 hover:shadow-[0_12px_36px_rgba(10,102,255,0.34)] transition-shadow duration-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
               >
                 <span className="text-[13px] sm:text-[13.5px] font-medium whitespace-nowrap">
-                  Explore curated tours
+                  Explore tours
                 </span>
                 <span className="h-8 w-8 rounded-full bg-[#0A66FF] text-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
                   <ArrowUpRight className="h-4 w-4 stroke-[2.25] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
@@ -260,336 +371,345 @@ export default function App() {
           </main>
 
           {/* Bottom Cards Row */}
-          <section
-            aria-label="Key Paris Experience Highlights"
-            className="relative z-10 flex flex-col md:flex-row items-stretch justify-between gap-5 mt-7 sm:mt-8"
-          >
+          <div className="max-w-7xl mx-auto w-full relative z-10 grid grid-cols-1 sm:grid-cols-2 md:flex md:items-stretch md:justify-between gap-4 sm:gap-5 mt-6 [@media(min-width:1024px)_and_(min-height:760px)]:mt-0">
             {/* Bottom-Left Card */}
-            <motion.article
-              initial={shouldReduceMotion ? false : { opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.6, delay: 0.12, ease: EASE_OUT_EXPO }}
-              className="group w-full md:w-[275px] lg:w-[290px] rounded-[20px] bg-white/[0.06] backdrop-blur-md border border-white/15 p-5 flex flex-col justify-between transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1.5 hover:bg-white/[0.09] hover:border-white/30"
+            <InteractiveGlassCard
+              immediate
+              delay={0.12}
+              yOffset={22}
+              className="group w-full md:w-[255px] lg:w-[285px] rounded-[20px] bg-white/[0.06] backdrop-blur-md border border-white/15 p-4 sm:p-5"
             >
               <div className="h-9 w-9 rounded-[10px] bg-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 group-hover:-rotate-3">
                 <Compass className="h-4 w-4 text-[#0A66FF] stroke-[2.25]" aria-hidden="true" />
               </div>
 
               <div className="mt-4">
-                <h2 className="text-[17px] sm:text-[18px] font-medium leading-[1.2] tracking-[-0.02em] text-white">
+                <h2 className="text-[16px] sm:text-[17px] lg:text-[18px] font-medium leading-[1.2] tracking-[-0.02em] text-white">
                   Authentic Paris
                   <br />
                   Experiences
                 </h2>
                 <p className="mt-2 text-[12.5px] leading-[1.45] font-normal text-white/85">
-                  Discover tucked-away courtyard cafés, covered passages, and
-                  private galleries with Parisian historians.
+                  Discover tucked-away courtyard cafes, covered walkways, and
+                  private galleries with local historians.
                 </p>
               </div>
-            </motion.article>
+            </InteractiveGlassCard>
 
             {/* Bottom-Right Card */}
-            <motion.article
-              initial={shouldReduceMotion ? false : { opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.6, delay: 0.2, ease: EASE_OUT_EXPO }}
-              className="group w-full md:w-[275px] lg:w-[290px] rounded-[20px] bg-white/[0.06] backdrop-blur-md border border-white/15 p-5 flex flex-col justify-between transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1.5 hover:bg-white/[0.09] hover:border-white/30"
+            <InteractiveGlassCard
+              immediate
+              delay={0.22}
+              yOffset={22}
+              className="group w-full md:w-[255px] lg:w-[285px] rounded-[20px] bg-white/[0.06] backdrop-blur-md border border-white/15 p-4 sm:p-5"
             >
               <div className="h-9 w-9 rounded-[10px] bg-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 group-hover:rotate-3">
                 <ShieldCheck className="h-4 w-4 text-[#0A66FF] stroke-[2.25]" aria-hidden="true" />
               </div>
 
               <div className="mt-4">
-                <h2 className="text-[17px] sm:text-[18px] font-medium leading-[1.2] tracking-[-0.02em] text-white">
+                <h2 className="text-[16px] sm:text-[17px] lg:text-[18px] font-medium leading-[1.2] tracking-[-0.02em] text-white">
                   Stress-Free Every Step
                 </h2>
                 <p className="mt-2 text-[12.5px] leading-[1.45] font-normal text-white/85">
-                  From Le Bourget &amp; CDG tarmac transfers to confirmed dining
-                  tables, every transition runs quietly in the background.
+                  From private airport pickups to confirmed dinner tables, we
+                  handle every detail of your trip.
                 </p>
               </div>
-            </motion.article>
-          </section>
+            </InteractiveGlassCard>
+          </div>
         </section>
 
-        {/* Section 2: Parisian Hospitality & Cultural Partners */}
+        {/* Section 2: Trusted Hospitality Partners */}
         <section
           id="partners"
-          aria-label="Hospitality & Cultural Partners"
-          className="w-full bg-transparent text-white pt-16 pb-16 sm:pt-24 sm:pb-20"
+          aria-label="Trusted Partners"
+          className="w-full bg-transparent text-white pt-16 pb-14 sm:pt-24 sm:pb-20 lg:pt-28 lg:pb-24"
         >
-          <motion.div
-            initial={shouldReduceMotion ? false : { opacity: 0, y: 24 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, amount: 0.25 }}
-            transition={{ duration: 0.6, ease: EASE_OUT_EXPO }}
-            className="px-5 sm:px-8 lg:px-12 pb-16 sm:pb-24 flex flex-col items-center text-center"
-          >
+          <div className="max-w-7xl mx-auto px-4 sm:px-8 lg:px-12 pb-12 sm:pb-16 lg:pb-20 flex flex-col items-center text-center">
             <h2 className="max-w-3xl mx-auto text-white [text-wrap:balance]">
-              <span className="block font-editorial-italic font-normal text-[40px] sm:text-[56px] md:text-[64px] leading-[1.04] tracking-[-0.01em] text-white">
+              <RevealLine className="font-editorial-italic font-normal text-[34px] sm:text-[52px] lg:text-[64px] leading-[1.06] tracking-[-0.01em] text-white">
                 Proudly Trusted
-              </span>
-              <span className="block italic font-normal text-[38px] sm:text-[52px] md:text-[60px] leading-[1.08] tracking-[-0.03em] text-white">
-                by Paris’s Finest Houses
-                <sup className="text-[20px] sm:text-[24px] md:text-[26px] font-normal not-italic align-super ml-0.5 text-white">
+              </RevealLine>
+              <RevealLine
+                delay={0.09}
+                className="italic font-normal text-[32px] sm:text-[48px] lg:text-[60px] leading-[1.1] tracking-[-0.03em] text-white"
+              >
+                by Paris’s Finest Hotels
+                <sup className="text-[18px] sm:text-[22px] lg:text-[26px] font-normal not-italic align-super ml-0.5 text-white">
                   ®
                 </sup>
-              </span>
+              </RevealLine>
             </h2>
 
-            <p className="mt-6 sm:mt-8 max-w-md text-[13.5px] sm:text-[14.5px] leading-[1.5] font-normal text-white/80">
-              Direct partnerships with historic palace hotels, private museum
-              curators, and classic Seine river captains.
-            </p>
-          </motion.div>
+            <RevealBlock delay={0.16}>
+              <p className="mt-5 sm:mt-8 max-w-md text-[13px] sm:text-[14.5px] leading-[1.55] font-normal text-white/80">
+                Direct partnerships with landmark luxury hotels, private museum
+                guides, and classic river captains.
+              </p>
+            </RevealBlock>
+          </div>
 
-          {/* Full-width Hairline Divider */}
-          <div className="w-full border-t border-white/20" />
+          {/* Animated Full-Width Hairline Divider */}
+          <motion.div
+            initial={shouldReduceMotion ? false : { scaleX: 0, opacity: 0 }}
+            whileInView={{ scaleX: 1, opacity: 1 }}
+            viewport={{ once: true, amount: 0.4 }}
+            transition={{ duration: 0.8, ease: EASE_OUT_EXPO }}
+            className="w-full border-t border-white/20 origin-center"
+          />
 
           {/* Partner Brand Logos Row */}
-          <div className="px-5 sm:px-8 lg:px-12 pt-10 sm:pt-12">
-            <div className="max-w-7xl mx-auto grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 items-center justify-items-center gap-8 sm:gap-10 text-white">
-              {/* Partner 1: Hôtel Plaza Athénée */}
-              <div
-                className="group flex flex-col items-center text-white/85 hover:text-white transition-all duration-200 hover:-translate-y-0.5"
-                aria-label="Hôtel Plaza Athénée"
-              >
-                <svg viewBox="0 0 64 40" className="h-8 w-auto fill-current mb-1.5" aria-hidden="true">
-                  <path d="M12 34V18L32 8L52 18V34H44V22L32 16L20 22V34H12ZM28 34V24H36V34H28Z" />
-                </svg>
-                <span className="text-[12px] font-semibold tracking-[0.14em] uppercase leading-none">
-                  Plaza Athénée
-                </span>
-                <span className="mt-1 text-[8.5px] tracking-[0.18em] text-white/60 uppercase">
-                  Avenue Montaigne
-                </span>
-              </div>
-
-              {/* Partner 2: Le Meurice */}
-              <div
-                className="group flex flex-col items-center text-white/85 hover:text-white transition-all duration-200 hover:-translate-y-0.5"
-                aria-label="Le Meurice Paris"
-              >
-                <svg viewBox="0 0 48 34" className="h-7 w-auto stroke-current fill-none mb-1.5" strokeWidth="1.5" aria-hidden="true">
-                  <rect x="6" y="8" width="36" height="22" rx="1" />
-                  <path d="M14 30V18C14 14.5 18 12 24 12C30 12 34 14.5 34 18V30" />
-                  <path d="M24 3V8" />
-                </svg>
-                <span className="text-[13px] font-editorial-italic tracking-[0.06em] leading-none">
-                  Le Meurice
-                </span>
-                <span className="mt-1 text-[8.5px] tracking-[0.18em] text-white/60 uppercase">
-                  Rue de Rivoli
-                </span>
-              </div>
-
-              {/* Partner 3: Musée d'Orsay */}
-              <div
-                className="group flex flex-col items-center text-white/85 hover:text-white transition-all duration-200 hover:-translate-y-0.5"
-                aria-label="Musée d'Orsay"
-              >
-                <svg viewBox="0 0 56 36" className="h-8 w-auto stroke-current fill-none mb-1.5" strokeWidth="1.5" aria-hidden="true">
-                  <circle cx="28" cy="18" r="12" />
-                  <path d="M28 10V18L33 21" />
-                  <path d="M8 30H48" />
-                </svg>
-                <span className="text-[12.5px] font-medium tracking-[0.12em] uppercase leading-none">
-                  Musée d’Orsay
-                </span>
-                <span className="mt-1 text-[8.5px] tracking-[0.16em] text-white/60 uppercase">
-                  Private Access
-                </span>
-              </div>
-
-              {/* Partner 4: La Réserve Paris */}
-              <div
-                className="group flex flex-col items-center text-white/85 hover:text-white transition-all duration-200 hover:-translate-y-0.5"
-                aria-label="La Réserve Paris"
-              >
-                <svg viewBox="0 0 56 36" className="h-8 w-auto fill-current mb-1.5" aria-hidden="true">
-                  <path d="M14 30L28 6L42 30H35L28 17L21 30H14Z" />
-                  <rect x="25" y="25" width="6" height="5" />
-                </svg>
-                <span className="text-[12px] font-semibold tracking-[0.16em] uppercase leading-none">
-                  La Réserve
-                </span>
-                <span className="mt-1 text-[8.5px] tracking-[0.18em] text-white/60 uppercase">
-                  Champs-Élysées
-                </span>
-              </div>
-
-              {/* Partner 5: Bateaux Riva Paris */}
-              <div
-                className="col-span-2 sm:col-span-1 group flex flex-col items-center text-white/85 hover:text-white transition-all duration-200 hover:-translate-y-0.5"
-                aria-label="Bateaux Riva Paris"
-              >
-                <svg viewBox="0 0 72 36" className="h-8 w-auto stroke-current fill-none mb-1.5" strokeWidth="1.6" aria-hidden="true">
-                  <path d="M8 22H58L65 16H18L8 22Z" />
-                  <path d="M6 27C16 25 28 29 38 27C48 25 58 29 66 27" />
-                  <path d="M26 16L32 10H46L50 16" />
-                </svg>
-                <span className="text-[12px] font-semibold tracking-[0.14em] uppercase leading-none">
-                  Riva Seine
-                </span>
-                <span className="mt-1 text-[8.5px] tracking-[0.16em] text-white/60 uppercase">
-                  Pont Alexandre III
-                </span>
-              </div>
+          <div className="max-w-7xl mx-auto px-4 sm:px-8 lg:px-12 pt-8 sm:pt-12">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 items-center justify-items-center gap-6 sm:gap-8 lg:gap-10 text-white">
+              {[
+                {
+                  label: 'Grand Palace Hotel',
+                  name: 'Grand Palace',
+                  sub: 'Golden Triangle',
+                  italic: false,
+                  svg: (
+                    <svg viewBox="0 0 64 40" className="h-7 sm:h-8 w-auto fill-current" aria-hidden="true">
+                      <path d="M12 34V18L32 8L52 18V34H44V22L32 16L20 22V34H12ZM28 34V24H36V34H28Z" />
+                    </svg>
+                  ),
+                },
+                {
+                  label: 'Rivoli Suites',
+                  name: 'Rivoli Suites',
+                  sub: 'Central District',
+                  italic: true,
+                  svg: (
+                    <svg viewBox="0 0 48 34" className="h-7 sm:h-8 w-auto stroke-current fill-none" strokeWidth="1.5" aria-hidden="true">
+                      <rect x="6" y="8" width="36" height="22" rx="1" />
+                      <path d="M14 30V18C14 14.5 18 12 24 12C30 12 34 14.5 34 18V30" />
+                      <path d="M24 3V8" />
+                    </svg>
+                  ),
+                },
+                {
+                  label: 'Orsay Art Society',
+                  name: 'Orsay Society',
+                  sub: 'Private Access',
+                  italic: false,
+                  svg: (
+                    <svg viewBox="0 0 56 36" className="h-7 sm:h-8 w-auto stroke-current fill-none" strokeWidth="1.5" aria-hidden="true">
+                      <circle cx="28" cy="18" r="12" />
+                      <path d="M28 10V18L33 21" />
+                      <path d="M8 30H48" />
+                    </svg>
+                  ),
+                },
+                {
+                  label: 'Royal Gardens',
+                  name: 'Royal Gardens',
+                  sub: 'City Landmark',
+                  italic: false,
+                  svg: (
+                    <svg viewBox="0 0 56 36" className="h-7 sm:h-8 w-auto fill-current" aria-hidden="true">
+                      <path d="M14 30L28 6L42 30H35L28 17L21 30H14Z" />
+                      <rect x="25" y="25" width="6" height="5" />
+                    </svg>
+                  ),
+                },
+                {
+                  label: 'Seine River Cruises',
+                  name: 'Seine Cruises',
+                  sub: 'Private Charters',
+                  italic: false,
+                  spanTwoOnMobile: true,
+                  svg: (
+                    <svg viewBox="0 0 72 36" className="h-7 sm:h-8 w-auto stroke-current fill-none" strokeWidth="1.6" aria-hidden="true">
+                      <path d="M8 22H58L65 16H18L8 22Z" />
+                      <path d="M6 27C16 25 28 29 38 27C48 25 58 29 66 27" />
+                      <path d="M26 16L32 10H46L50 16" />
+                    </svg>
+                  ),
+                },
+              ].map((partner, idx) => (
+                <motion.div
+                  key={partner.label}
+                  initial={shouldReduceMotion ? false : { opacity: 0, y: 16 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.3 }}
+                  transition={{
+                    duration: 0.5,
+                    delay: idx * 0.08,
+                    ease: EASE_OUT_EXPO,
+                  }}
+                  aria-label={partner.label}
+                  className={`${
+                    partner.spanTwoOnMobile ? 'col-span-2 sm:col-span-1' : ''
+                  } h-20 sm:h-24 flex flex-col items-center justify-center text-center text-white/80 hover:text-white transition-all duration-200 hover:-translate-y-1`}
+                >
+                  <div className="mb-2 flex items-center justify-center h-8">
+                    {partner.svg}
+                  </div>
+                  <span
+                    className={`leading-none ${
+                      partner.italic
+                        ? 'text-[13px] sm:text-[13.5px] font-editorial-italic tracking-[0.06em]'
+                        : 'text-[11px] sm:text-[12px] font-semibold tracking-[0.14em] uppercase'
+                    }`}
+                  >
+                    {partner.name}
+                  </span>
+                  <span className="mt-1.5 text-[8.5px] tracking-[0.18em] text-white/55 uppercase">
+                    {partner.sub}
+                  </span>
+                </motion.div>
+              ))}
             </div>
           </div>
         </section>
 
-        {/* Section 3: Signature Paris Tours & Four Staggered Photo Cards */}
+        {/* Section 3: About Paris Horizon & Four Signature Tour Cards */}
         <section
+          ref={toursRef}
           id="tours"
           aria-label="Signature Paris Tours"
-          className="w-full bg-transparent text-white px-5 py-16 sm:px-8 sm:py-24 lg:px-12 lg:py-28"
+          className="w-full bg-transparent text-white px-4 py-14 sm:px-8 sm:py-20 lg:px-12 lg:py-28"
         >
           <div className="max-w-7xl mx-auto">
-            {/* Editorial Intro Text Block */}
-            <motion.div
-              initial={shouldReduceMotion ? false : { opacity: 0, y: 24 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.25 }}
-              transition={{ duration: 0.6, ease: EASE_OUT_EXPO }}
-              className="md:ml-[28%] lg:ml-[34%] max-w-3xl"
-            >
-              <p className="md:ml-[18%] text-[12.5px] font-normal text-white/75 mb-4">
-                About Maison Lumière
-              </p>
+            {/* Aligned 12-Column Editorial Header */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-start pb-10 sm:pb-14 border-b border-white/15">
+              <RevealBlock className="lg:col-span-3">
+                <p className="text-[12.5px] font-medium text-white/75 tracking-[0.02em]">
+                  01 · About Paris Horizon
+                </p>
+              </RevealBlock>
 
-              <h2 className="text-[28px] sm:text-[36px] lg:text-[42px] font-normal leading-[1.16] tracking-[-0.025em] text-white [text-wrap:balance]">
-                <span className="block md:pl-[18%] text-white">
-                  Maison Lumière — is a private
-                </span>
-                <span className="block text-white">
-                  Paris travel house{' '}
-                  <span className="text-white/65">opening</span>
-                </span>
-                <span className="block text-white/65">
-                  after-hours galleries, river charters,
-                </span>
-                <span className="block text-white/65">
-                  and hidden quarter tables
-                </span>
-              </h2>
+              <div className="lg:col-span-9">
+                <h2 className="text-[25px] sm:text-[34px] lg:text-[42px] font-normal leading-[1.18] tracking-[-0.025em] text-white [text-wrap:balance]">
+                  <RevealLine>
+                    Paris Horizon is a private travel house
+                  </RevealLine>
+                  <RevealLine delay={0.07} className="text-white/70">
+                    opening after-hours galleries, river charters,
+                  </RevealLine>
+                  <RevealLine delay={0.14} className="text-white/70">
+                    and hidden neighborhood tables across the city.
+                  </RevealLine>
+                </h2>
 
-              <p className="mt-5 md:ml-[18%] max-w-[300px] text-[13px] leading-[1.5] font-normal text-white/75">
-                Every itinerary is led by resident art historians, sommeliers, and
-                chauffeurs who live in the quarters you explore.
-              </p>
-            </motion.div>
+                <RevealBlock delay={0.2}>
+                  <p className="mt-4 sm:mt-5 max-w-xl text-[13px] sm:text-[13.5px] leading-[1.55] font-normal text-white/75">
+                    Every itinerary is led by resident art historians, food
+                    specialists, and private drivers who know every quarter by
+                    heart.
+                  </p>
+                </RevealBlock>
+              </div>
+            </div>
 
-            {/* Four Staggered Photographic Tour Cards (High - Low - High - Low) */}
-            <div className="mt-14 sm:mt-16 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 items-start">
+            {/* Four Equal-Height Photographic Tour Cards */}
+            <div className="mt-10 sm:mt-14 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 items-stretch">
               {PARIS_TOURS.map((tour, idx) => {
                 const isImgBroken = failedImages[tour.id];
+                const isOffsetCol = idx % 2 === 1;
                 return (
-                  <motion.article
+                  <motion.div
                     key={tour.id}
-                    initial={shouldReduceMotion ? false : { opacity: 0, y: 26 }}
-                    whileInView={{ opacity: 1, y: 0 }}
-                    viewport={{ once: true, amount: 0.15 }}
-                    transition={{
-                      duration: 0.55,
-                      delay: idx * 0.08,
-                      ease: EASE_OUT_EXPO,
-                    }}
-                    className={`group rounded-[20px] bg-white/[0.06] backdrop-blur-md border border-white/15 overflow-hidden flex flex-col justify-between transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1.5 hover:bg-white/[0.09] hover:border-white/35 hover:shadow-[0_20px_50px_rgba(0,0,0,0.55)] ${
-                      tour.staggered ? 'lg:mt-16' : ''
-                    }`}
+                    style={
+                      shouldReduceMotion || !isOffsetCol || !isDesktop
+                        ? undefined
+                        : { y: staggeredColY }
+                    }
+                    className="h-full"
                   >
-                    {/* Card Media Frame (4:3) */}
-                    <div className="relative aspect-[4/3] w-full overflow-hidden bg-white/[0.04]">
-                      {isImgBroken ? (
-                        <div className="h-full w-full flex flex-col items-center justify-center p-5 text-center bg-gradient-to-br from-[#0A66FF]/25 via-black to-white/5">
-                          <Compass className="h-6 w-6 text-white/80 mb-2" aria-hidden="true" />
-                          <span className="text-xs font-medium text-white/90">
-                            {tour.district}
-                          </span>
-                        </div>
-                      ) : (
-                        <img
-                          src={tour.image}
-                          alt={tour.alt}
-                          referrerPolicy="no-referrer"
-                          onError={() => markImageFailed(tour.id)}
-                          className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
+                    <InteractiveGlassCard
+                      delay={idx * 0.08}
+                      yOffset={28}
+                      className="group h-full rounded-[20px] bg-white/[0.06] backdrop-blur-md border border-white/15 hover:bg-white/[0.09] hover:shadow-[0_20px_50px_rgba(0,0,0,0.55)]"
+                    >
+                      {/* Card Media Frame (4:3) */}
+                      <div className="relative aspect-[4/3] w-full overflow-hidden bg-white/[0.04]">
+                        {isImgBroken ? (
+                          <div className="h-full w-full flex flex-col items-center justify-center p-5 text-center bg-gradient-to-br from-[#0A66FF]/25 via-black to-white/5">
+                            <Compass className="h-6 w-6 text-white/80 mb-2" aria-hidden="true" />
+                            <span className="text-xs font-medium text-white/90">
+                              {tour.district}
+                            </span>
+                          </div>
+                        ) : (
+                          <img
+                            src={tour.image}
+                            alt={tour.alt}
+                            referrerPolicy="no-referrer"
+                            onError={() => markImageFailed(tour.id)}
+                            className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
+                          />
+                        )}
+                        <div
+                          aria-hidden="true"
+                          className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent"
                         />
-                      )}
-                      <div
-                        aria-hidden="true"
-                        className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent"
-                      />
-                      <span className="absolute bottom-3 left-4 text-[11.5px] font-medium text-white/90 tracking-[0.01em]">
-                        {tour.index}. {tour.category}
-                      </span>
-                    </div>
-
-                    {/* Card Content */}
-                    <div className="p-5 flex-1 flex flex-col justify-between">
-                      <div>
-                        <h3 className="text-[18px] sm:text-[19px] font-medium leading-[1.22] tracking-[-0.02em] text-white">
-                          {tour.title}
-                        </h3>
-
-                        {/* Zero-pill metadata */}
-                        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-white/70 tabular-nums">
-                          <span>{tour.district}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{tour.duration}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="text-white/95 font-medium">{tour.price}</span>
-                        </div>
-
-                        <p className="mt-3 text-[12.5px] leading-[1.5] font-normal text-white/80">
-                          {tour.description}
-                        </p>
+                        <span className="absolute bottom-3 left-4 text-[11.5px] font-medium text-white/95 tracking-[0.01em]">
+                          {tour.index}. {tour.category}
+                        </span>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => openBookingForTour(tour)}
-                        className="mt-5 pt-3.5 border-t border-white/15 w-full flex items-center justify-between text-[12.5px] font-medium text-white/90 group-hover:text-white transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                      >
-                        <span>Reserve experience</span>
-                        <span className="h-7 w-7 rounded-full bg-white/10 group-hover:bg-[#0A66FF] text-white flex items-center justify-center transition-all duration-200">
-                          <ArrowUpRight className="h-3.5 w-3.5 stroke-[2.25] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-                        </span>
-                      </button>
-                    </div>
-                  </motion.article>
+                      {/* Card Content */}
+                      <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between">
+                        <div>
+                          <h3 className="text-[17px] sm:text-[18px] lg:text-[19px] font-medium leading-[1.24] tracking-[-0.02em] text-white lg:min-h-[3.1rem]">
+                            {tour.title}
+                          </h3>
+
+                          <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-white/70 tabular-nums">
+                            <span>{tour.district}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{tour.duration}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-white font-medium">
+                              {tour.price}
+                            </span>
+                          </div>
+
+                          <p className="mt-3 text-[12.5px] leading-[1.5] font-normal text-white/80">
+                            {tour.description}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => openBookingForTour(tour)}
+                          className="mt-5 pt-3.5 border-t border-white/15 w-full min-h-[44px] flex items-center justify-between text-[12.5px] font-medium text-white/90 group-hover:text-white transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                        >
+                          <span>Reserve experience</span>
+                          <span className="h-8 w-8 rounded-full bg-white/10 group-hover:bg-[#0A66FF] text-white flex items-center justify-center transition-all duration-200">
+                            <ArrowUpRight className="h-3.5 w-3.5 stroke-[2.25] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                          </span>
+                        </button>
+                      </div>
+                    </InteractiveGlassCard>
+                  </motion.div>
                 );
               })}
             </div>
           </div>
         </section>
 
-        {/* Section 4: Traveler Testimonial & Verified Paris Track Record */}
+        {/* Section 4: Traveler Testimonial & Animated Track Record */}
         <section
           id="testimonials"
           aria-label="Traveler Testimonials and Track Record"
-          className="w-full bg-transparent text-white px-5 py-16 sm:px-8 sm:py-20 lg:px-12 lg:py-24"
+          className="w-full bg-transparent text-white px-4 py-14 sm:px-8 sm:py-20 lg:px-12 lg:py-24"
         >
-          <motion.div
-            initial={shouldReduceMotion ? false : { opacity: 0, y: 24 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, amount: 0.2 }}
-            transition={{ duration: 0.6, ease: EASE_OUT_EXPO }}
-            className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch"
-          >
+          <RevealBlock className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
             {/* Left Portrait Card */}
-            <div className="group lg:col-span-4 rounded-[20px] overflow-hidden border border-white/15 bg-white/[0.06] backdrop-blur-md min-h-[340px] lg:min-h-[440px] relative">
+            <div className="group lg:col-span-4 rounded-[20px] overflow-hidden border border-white/15 bg-white/[0.06] backdrop-blur-md h-[320px] sm:h-[380px] lg:h-auto lg:min-h-[450px] relative">
               <AnimatePresence mode="wait">
                 <motion.div
                   key={activeTestimonial.id}
-                  initial={shouldReduceMotion ? false : { opacity: 0, scale: 1.02 }}
+                  initial={shouldReduceMotion ? false : { opacity: 0, scale: 1.03 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={shouldReduceMotion ? undefined : { opacity: 0 }}
-                  transition={{ duration: 0.3, ease: EASE_OUT_EXPO }}
+                  transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
                   className="h-full w-full"
                 >
-                  {activeTestimonial.portrait && !failedImages[activeTestimonial.id] ? (
+                  {activeTestimonial.portrait &&
+                  !failedImages[activeTestimonial.id] ? (
                     <img
                       src={activeTestimonial.portrait}
                       alt={`${activeTestimonial.author}, ${activeTestimonial.role} in ${activeTestimonial.city}`}
@@ -598,7 +718,7 @@ export default function App() {
                       className="h-full w-full object-cover object-top transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
                     />
                   ) : (
-                    <div className="h-full w-full min-h-[340px] flex flex-col items-center justify-center p-8 text-center bg-[radial-gradient(circle_at_top,rgba(10,102,255,0.35),rgba(255,255,255,0.03)_70%)]">
+                    <div className="h-full w-full flex flex-col items-center justify-center p-6 sm:p-8 text-center bg-[radial-gradient(circle_at_top,rgba(10,102,255,0.35),rgba(255,255,255,0.03)_70%)]">
                       <div className="h-16 w-16 rounded-full border border-white/25 bg-white/10 flex items-center justify-center mb-4 text-lg font-medium tracking-wider text-white">
                         {activeTestimonial.initials}
                       </div>
@@ -617,10 +737,9 @@ export default function App() {
               </AnimatePresence>
             </div>
 
-            {/* Right Testimonial Card with Blue Frosted Gradient */}
-            <article className="lg:col-span-8 rounded-[20px] border border-white/15 backdrop-blur-md p-6 sm:p-8 lg:p-10 flex flex-col justify-between bg-[radial-gradient(ellipse_at_bottom_center,rgba(10,102,255,0.82)_0%,rgba(10,102,255,0.34)_48%,rgba(255,255,255,0.06)_100%)]">
-              {/* Interactive Guest Story Switcher */}
-              <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-white/15">
+            {/* Right Testimonial Card with Blue Frosted Gradient & Animated Counters */}
+            <article className="lg:col-span-8 rounded-[20px] border border-white/15 backdrop-blur-md p-5 sm:p-8 lg:p-10 flex flex-col justify-between bg-[radial-gradient(ellipse_at_bottom_center,rgba(10,102,255,0.82)_0%,rgba(10,102,255,0.34)_48%,rgba(255,255,255,0.06)_100%)]">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 pb-5 sm:pb-6 border-b border-white/15">
                 <div className="flex items-center gap-2 text-xs text-white/75">
                   <Users className="h-3.5 w-3.5 text-white/80" aria-hidden="true" />
                   <span>Verified Guest Stories</span>
@@ -629,7 +748,7 @@ export default function App() {
                 <div
                   role="tablist"
                   aria-label="Select guest story"
-                  className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/30 border border-white/15"
+                  className="w-full sm:w-auto grid grid-cols-3 sm:flex items-center gap-1 p-1 rounded-lg bg-black/30 border border-white/15"
                 >
                   {PARIS_TESTIMONIALS.map((item, idx) => {
                     const isSelected = idx === activeTestimonialIndex;
@@ -640,13 +759,20 @@ export default function App() {
                         role="tab"
                         aria-selected={isSelected}
                         onClick={() => setActiveTestimonialIndex(idx)}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
+                        className={`relative px-2 sm:px-3 py-2 sm:py-1.5 text-[11px] sm:text-xs font-medium rounded-md transition-colors duration-150 truncate sm:whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
                           isSelected
-                            ? 'bg-white text-black shadow-sm'
+                            ? 'text-black'
                             : 'text-white/75 hover:text-white'
                         }`}
                       >
-                        {item.author}
+                        {isSelected && (
+                          <motion.span
+                            layoutId="testimonialTabBg"
+                            transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+                            className="absolute inset-0 rounded-md bg-white shadow-sm"
+                          />
+                        )}
+                        <span className="relative z-10">{item.author}</span>
                       </button>
                     );
                   })}
@@ -656,35 +782,35 @@ export default function App() {
               <AnimatePresence mode="wait">
                 <motion.div
                   key={activeTestimonial.id}
-                  initial={shouldReduceMotion ? false : { opacity: 0, y: 8 }}
+                  initial={shouldReduceMotion ? false : { opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={shouldReduceMotion ? undefined : { opacity: 0, y: -6 }}
-                  transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
-                  className="flex-1 flex flex-col justify-between pt-8"
+                  exit={shouldReduceMotion ? undefined : { opacity: 0, y: -8 }}
+                  transition={{ duration: 0.25, ease: EASE_OUT_EXPO }}
+                  className="flex-1 flex flex-col justify-between pt-6 sm:pt-8"
                 >
-                  <blockquote className="text-[19px] sm:text-[23px] lg:text-[26px] font-normal leading-[1.35] tracking-[-0.015em] text-white max-w-2xl">
+                  <blockquote className="text-[17px] sm:text-[22px] lg:text-[26px] font-normal leading-[1.38] tracking-[-0.015em] text-white max-w-2xl">
                     &ldquo;{activeTestimonial.quote}&rdquo;
                   </blockquote>
 
-                  <div className="mt-10 sm:mt-12 grid grid-cols-3 gap-4 sm:gap-8">
+                  <div className="mt-8 sm:mt-12 grid grid-cols-3 gap-3 sm:gap-6 lg:gap-8">
                     {activeTestimonial.metrics.map((metric) => (
                       <div key={metric.label}>
-                        <p className="text-[26px] sm:text-[36px] lg:text-[42px] font-normal leading-none tracking-[-0.03em] text-white tabular-nums">
-                          {metric.value}
+                        <p className="text-[21px] sm:text-[34px] lg:text-[42px] font-normal leading-none tracking-[-0.03em] text-white tabular-nums">
+                          <AnimatedMetric value={metric.value} />
                         </p>
-                        <p className="mt-2 text-[11px] sm:text-[12px] font-normal text-white/80">
+                        <p className="mt-2 text-[10.5px] sm:text-[12px] font-normal text-white/80 leading-snug">
                           {metric.label}
                         </p>
                       </div>
                     ))}
                   </div>
 
-                  <div className="mt-10 sm:mt-12 flex flex-wrap items-end justify-between gap-4">
+                  <div className="mt-8 sm:mt-12 flex flex-wrap items-end justify-between gap-4">
                     <div>
                       <p className="text-[13px] font-medium tracking-[0.01em] text-white">
                         {activeTestimonial.author}
                       </p>
-                      <p className="mt-0.5 text-[12px] font-normal text-white/75">
+                      <p className="mt-0.5 text-[11.5px] sm:text-[12px] font-normal text-white/75">
                         {activeTestimonial.role} · {activeTestimonial.city} ·{' '}
                         {activeTestimonial.tripFocus}
                       </p>
@@ -693,29 +819,24 @@ export default function App() {
                 </motion.div>
               </AnimatePresence>
             </article>
-          </motion.div>
+          </RevealBlock>
         </section>
 
-        {/* Section 5: Four Concierge Pillars Flanking the Center Eiffel Tower */}
+        {/* Section 5: Four Cards Flanking the Center Eiffel Tower */}
         <section
-          aria-label="Concierge Pillars"
-          className="w-full bg-transparent text-white px-5 py-16 sm:px-8 sm:py-20 lg:px-12 lg:py-28"
+          aria-label="Experience Features"
+          className="w-full bg-transparent text-white px-4 py-14 sm:px-8 sm:py-20 lg:px-12 lg:py-28"
         >
-          <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-[295px_1fr_295px] gap-6 items-stretch">
+          <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-[270px_1fr_270px] xl:grid-cols-[295px_1fr_295px] gap-4 sm:gap-6 items-center">
             {/* Left Column: Two Cards */}
-            <div className="lg:col-start-1 flex flex-col gap-6">
+            <div className="lg:col-start-1 flex flex-col gap-4 sm:gap-6">
               {leftPillars.map((pillar, idx) => (
-                <motion.article
+                <InteractiveGlassCard
                   key={pillar.id}
-                  initial={shouldReduceMotion ? false : { opacity: 0, x: -16 }}
-                  whileInView={{ opacity: 1, x: 0 }}
-                  viewport={{ once: true, amount: 0.25 }}
-                  transition={{
-                    duration: 0.55,
-                    delay: idx * 0.1,
-                    ease: EASE_OUT_EXPO,
-                  }}
-                  className="group w-full rounded-[20px] bg-white/[0.06] backdrop-blur-md border border-white/15 p-5 flex flex-col justify-between transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1.5 hover:bg-white/[0.09] hover:border-white/30"
+                  delay={idx * 0.12}
+                  xOffset={isDesktop ? -26 : 0}
+                  yOffset={isDesktop ? 0 : 20}
+                  className="group w-full rounded-[20px] bg-white/[0.06] backdrop-blur-md border border-white/15 p-4 sm:p-5"
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div className="h-9 w-9 rounded-[10px] bg-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 group-hover:-rotate-3">
@@ -726,34 +847,29 @@ export default function App() {
                     </span>
                   </div>
 
-                  <div className="mt-5">
-                    <h3 className="text-[17px] sm:text-[18px] font-medium leading-[1.2] tracking-[-0.02em] text-white">
+                  <div className="mt-4 sm:mt-5">
+                    <h3 className="text-[16px] sm:text-[17px] lg:text-[18px] font-medium leading-[1.2] tracking-[-0.02em] text-white">
                       {pillar.title}
                     </h3>
                     <p className="mt-2 text-[12.5px] leading-[1.45] font-normal text-white/85">
                       {pillar.description}
                     </p>
                   </div>
-                </motion.article>
+                </InteractiveGlassCard>
               ))}
             </div>
 
-            {/* Center column intentionally preserved so the Eiffel Tower scroll frame emerges unobstructed */}
+            {/* Center column intentionally left empty so the Eiffel Tower scroll frame appears unobstructed */}
 
             {/* Right Column: Two Cards */}
-            <div className="lg:col-start-3 flex flex-col gap-6">
+            <div className="lg:col-start-3 flex flex-col gap-4 sm:gap-6">
               {rightPillars.map((pillar, idx) => (
-                <motion.article
+                <InteractiveGlassCard
                   key={pillar.id}
-                  initial={shouldReduceMotion ? false : { opacity: 0, x: 16 }}
-                  whileInView={{ opacity: 1, x: 0 }}
-                  viewport={{ once: true, amount: 0.25 }}
-                  transition={{
-                    duration: 0.55,
-                    delay: idx * 0.1,
-                    ease: EASE_OUT_EXPO,
-                  }}
-                  className="group w-full rounded-[20px] bg-white/[0.06] backdrop-blur-md border border-white/15 p-5 flex flex-col justify-between transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1.5 hover:bg-white/[0.09] hover:border-white/30"
+                  delay={idx * 0.12}
+                  xOffset={isDesktop ? 26 : 0}
+                  yOffset={isDesktop ? 0 : 20}
+                  className="group w-full rounded-[20px] bg-white/[0.06] backdrop-blur-md border border-white/15 p-4 sm:p-5"
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div className="h-9 w-9 rounded-[10px] bg-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 group-hover:rotate-3">
@@ -764,53 +880,19 @@ export default function App() {
                     </span>
                   </div>
 
-                  <div className="mt-5">
-                    <h3 className="text-[17px] sm:text-[18px] font-medium leading-[1.2] tracking-[-0.02em] text-white">
+                  <div className="mt-4 sm:mt-5">
+                    <h3 className="text-[16px] sm:text-[17px] lg:text-[18px] font-medium leading-[1.2] tracking-[-0.02em] text-white">
                       {pillar.title}
                     </h3>
                     <p className="mt-2 text-[12.5px] leading-[1.45] font-normal text-white/85">
                       {pillar.description}
                     </p>
                   </div>
-                </motion.article>
+                </InteractiveGlassCard>
               ))}
             </div>
           </div>
         </section>
-
-        {/* Quiet Parisian Footer */}
-        <footer className="w-full border-t border-white/15 bg-black/55 backdrop-blur-md px-5 py-10 sm:px-8 lg:px-12">
-          <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-            <div>
-              <p className="text-sm font-bold tracking-[0.06em] uppercase text-white">
-                Maison Lumière
-              </p>
-              <p className="mt-1.5 text-xs text-white/65">
-                14 Rue du Faubourg Saint-Honoré, 75008 Paris · Daily 08:00 – 22:00 CET
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-6 text-xs text-white/75">
-              {NAV_LINKS.map((item) => (
-                <button
-                  key={item.targetId}
-                  type="button"
-                  onClick={() => scrollToSection(item.targetId)}
-                  className="hover:text-white transition-colors cursor-pointer"
-                >
-                  {item.label}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => openBookingForTour()}
-                className="text-white font-medium hover:text-[#66A3FF] transition-colors cursor-pointer"
-              >
-                Request Private Itinerary
-              </button>
-            </div>
-          </div>
-        </footer>
 
         {/* Slide-Over Mobile Menu Drawer */}
         <AnimatePresence>
@@ -832,24 +914,24 @@ export default function App() {
                 exit={shouldReduceMotion ? undefined : { x: '100%' }}
                 transition={{ duration: 0.26, ease: EASE_OUT_EXPO }}
                 onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-sm bg-black border-l border-white/20 h-full p-7 flex flex-col justify-between"
+                className="w-full max-w-sm bg-black border-l border-white/20 h-full p-6 sm:p-7 flex flex-col justify-between overflow-y-auto"
               >
                 <div>
                   <div className="flex items-center justify-between">
                     <span className="text-base font-bold tracking-[0.06em] uppercase text-white">
-                      Maison Lumière
+                      Paris Horizon
                     </span>
                     <button
                       type="button"
                       onClick={() => setMenuOpen(false)}
                       aria-label="Close menu"
-                      className="h-10 w-10 rounded-full bg-white/12 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+                      className="h-11 w-11 rounded-full bg-white/12 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
                     >
                       <X className="h-4 w-4" />
                     </button>
                   </div>
 
-                  <div className="mt-10 flex flex-col gap-2">
+                  <div className="mt-8 flex flex-col gap-2">
                     {NAV_LINKS.map((item) => {
                       const isActive = activeSection === item.targetId;
                       return (
@@ -857,7 +939,7 @@ export default function App() {
                           key={item.targetId}
                           type="button"
                           onClick={() => scrollToSection(item.targetId)}
-                          className={`w-full text-left rounded-lg px-4 py-3 text-base transition-colors cursor-pointer ${
+                          className={`w-full min-h-[44px] text-left rounded-lg px-4 py-3 text-base transition-colors cursor-pointer ${
                             isActive
                               ? 'bg-white text-black font-medium'
                               : 'text-white hover:bg-white/10 font-normal'
@@ -876,7 +958,7 @@ export default function App() {
                     setMenuOpen(false);
                     openBookingForTour();
                   }}
-                  className="w-full inline-flex items-center justify-between rounded-full bg-white text-black pl-6 pr-2 py-2 cursor-pointer hover:bg-white/95 transition-colors"
+                  className="mt-6 w-full min-h-[48px] inline-flex items-center justify-between rounded-full bg-white text-black pl-6 pr-2 py-2 cursor-pointer hover:bg-white/95 transition-colors"
                 >
                   <span className="text-sm font-medium">Plan Your Trip</span>
                   <span className="h-9 w-9 rounded-full bg-[#0A66FF] text-white flex items-center justify-center shrink-0">
@@ -888,7 +970,7 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {/* Tour Inquiry & Concierge Modal */}
+        {/* Tour Inquiry Modal */}
         <AnimatePresence>
           {contactOpen && (
             <motion.div
@@ -896,42 +978,50 @@ export default function App() {
               animate={{ opacity: 1 }}
               exit={shouldReduceMotion ? undefined : { opacity: 0 }}
               transition={{ duration: 0.2 }}
-              className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+              className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
               onClick={resetContactModal}
             >
               <motion.div
                 role="dialog"
                 aria-modal="true"
                 aria-label="Reserve a Paris Tour"
-                initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.96, y: 12 }}
+                initial={
+                  shouldReduceMotion
+                    ? false
+                    : { opacity: 0, scale: 0.96, y: 12 }
+                }
                 animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={shouldReduceMotion ? undefined : { opacity: 0, scale: 0.96, y: 8 }}
+                exit={
+                  shouldReduceMotion
+                    ? undefined
+                    : { opacity: 0, scale: 0.96, y: 8 }
+                }
                 transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
                 onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-md rounded-[22px] bg-[#0B0B0B] border border-white/20 p-7 text-white max-h-[90vh] overflow-y-auto"
+                className="w-full max-w-md rounded-[22px] bg-[#0B0B0B] border border-white/20 p-5 sm:p-7 text-white max-h-[90dvh] overflow-y-auto"
               >
                 <div className="flex items-start justify-between gap-4">
                   <div>
-                    <h3 className="text-2xl font-medium tracking-[-0.02em] text-white">
+                    <h3 className="text-xl sm:text-2xl font-medium tracking-[-0.02em] text-white">
                       Plan Your Paris Stay
                     </h3>
-                    <p className="mt-1.5 text-sm text-white/75">
-                      Our Faubourg Saint-Honoré curators confirm availability and
-                      private access within 2 hours.
+                    <p className="mt-1.5 text-xs sm:text-sm text-white/75">
+                      Our Paris travel team confirms availability and private
+                      access within 2 hours.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={resetContactModal}
                     aria-label="Close modal"
-                    className="h-9 w-9 rounded-full bg-white/12 hover:bg-white/20 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                    className="h-10 w-10 rounded-full bg-white/12 hover:bg-white/20 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                   >
                     <X className="h-4 w-4" />
                   </button>
                 </div>
 
                 {submitted ? (
-                  <div className="mt-7 rounded-2xl border border-white/20 bg-white/[0.05] p-6 text-center">
+                  <div className="mt-6 rounded-2xl border border-white/20 bg-white/[0.05] p-5 sm:p-6 text-center">
                     <div className="mx-auto h-10 w-10 rounded-full bg-[#0A66FF] text-white flex items-center justify-center">
                       <Check className="h-5 w-5" />
                     </div>
@@ -949,13 +1039,13 @@ export default function App() {
                     <button
                       type="button"
                       onClick={resetContactModal}
-                      className="mt-6 rounded-full bg-white text-black px-6 py-2.5 text-sm font-medium hover:bg-white/95 transition-colors cursor-pointer"
+                      className="mt-6 min-h-[44px] rounded-full bg-white text-black px-6 py-2.5 text-sm font-medium hover:bg-white/95 transition-colors cursor-pointer"
                     >
                       Done
                     </button>
                   </div>
                 ) : (
-                  <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+                  <form onSubmit={handleSubmit} className="mt-5 sm:mt-6 space-y-4">
                     <div>
                       <label
                         htmlFor="tour-select"
@@ -967,7 +1057,7 @@ export default function App() {
                         id="tour-select"
                         value={selectedTourId}
                         onChange={(e) => setSelectedTourId(e.target.value)}
-                        className="w-full rounded-xl bg-black border border-white/20 px-4 py-2.5 text-sm text-white focus:outline-none focus:border-white"
+                        className="w-full min-h-[44px] rounded-xl bg-black border border-white/20 px-4 py-2.5 text-sm text-white focus:outline-none focus:border-white"
                       >
                         {PARIS_TOURS.map((tour) => (
                           <option key={tour.id} value={tour.id}>
@@ -977,7 +1067,7 @@ export default function App() {
                       </select>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label
                           htmlFor="party-size"
@@ -989,12 +1079,14 @@ export default function App() {
                           id="party-size"
                           value={partySize}
                           onChange={(e) => setPartySize(e.target.value)}
-                          className="w-full rounded-xl bg-black border border-white/20 px-3 py-2.5 text-sm text-white focus:outline-none focus:border-white"
+                          className="w-full min-h-[44px] rounded-xl bg-black border border-white/20 px-3 py-2.5 text-sm text-white focus:outline-none focus:border-white"
                         >
                           <option value="2 Guests">2 Guests</option>
                           <option value="4 Guests">4 Guests</option>
                           <option value="6 Guests">6 Guests</option>
-                          <option value="Private Group (8+)">Private Group (8+)</option>
+                          <option value="Private Group (8+)">
+                            Private Group (8+)
+                          </option>
                         </select>
                       </div>
                       <div>
@@ -1002,13 +1094,13 @@ export default function App() {
                           htmlFor="preferred-month"
                           className="block text-xs font-medium text-white mb-1.5"
                         >
-                          Preferred window
+                          Preferred month
                         </label>
                         <select
                           id="preferred-month"
                           value={preferredMonth}
                           onChange={(e) => setPreferredMonth(e.target.value)}
-                          className="w-full rounded-xl bg-black border border-white/20 px-3 py-2.5 text-sm text-white focus:outline-none focus:border-white"
+                          className="w-full min-h-[44px] rounded-xl bg-black border border-white/20 px-3 py-2.5 text-sm text-white focus:outline-none focus:border-white"
                         >
                           <option value="April 2026">April 2026</option>
                           <option value="May 2026">May 2026</option>
@@ -1031,8 +1123,8 @@ export default function App() {
                         type="text"
                         value={guestName}
                         onChange={(e) => setGuestName(e.target.value)}
-                        placeholder="e.g. Camille Laurent"
-                        className="w-full rounded-xl bg-black border border-white/20 px-4 py-2.5 text-sm text-white placeholder:text-white/40 focus:outline-none focus:border-white"
+                        placeholder="e.g. Sarah Mitchell"
+                        className="w-full min-h-[44px] rounded-xl bg-black border border-white/20 px-4 py-2.5 text-sm text-white placeholder:text-white/40 focus:outline-none focus:border-white"
                       />
                     </div>
 
@@ -1048,8 +1140,8 @@ export default function App() {
                         type="email"
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
-                        placeholder="camille@atelier.fr"
-                        className="w-full rounded-xl bg-black border border-white/20 px-4 py-2.5 text-sm text-white placeholder:text-white/40 focus:outline-none focus:border-white"
+                        placeholder="sarah@example.com"
+                        className="w-full min-h-[44px] rounded-xl bg-black border border-white/20 px-4 py-2.5 text-sm text-white placeholder:text-white/40 focus:outline-none focus:border-white"
                       />
                     </div>
 
@@ -1065,7 +1157,7 @@ export default function App() {
                         rows={3}
                         value={message}
                         onChange={(e) => setMessage(e.target.value)}
-                        placeholder="Hotel name, dietary preferences, or private transfers"
+                        placeholder="Hotel name, dining wishes, or airport transfers"
                         className="w-full rounded-xl bg-black border border-white/20 px-4 py-2.5 text-sm text-white placeholder:text-white/40 focus:outline-none focus:border-white resize-none"
                       />
                     </div>
@@ -1078,9 +1170,9 @@ export default function App() {
 
                     <button
                       type="submit"
-                      className="group w-full inline-flex items-center justify-between rounded-full bg-white text-black pl-6 pr-2 py-2 font-medium hover:bg-white/95 transition-all duration-200 cursor-pointer"
+                      className="group w-full min-h-[48px] inline-flex items-center justify-between rounded-full bg-white text-black pl-6 pr-2 py-2 font-medium hover:bg-white/95 transition-all duration-200 cursor-pointer"
                     >
-                      <span className="text-sm">Request bespoke itinerary</span>
+                      <span className="text-sm">Request custom itinerary</span>
                       <span className="h-9 w-9 rounded-full bg-[#0A66FF] text-white flex items-center justify-center shrink-0">
                         <ArrowUpRight className="h-4 w-4 stroke-[2.25] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                       </span>
